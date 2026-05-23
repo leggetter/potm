@@ -12,7 +12,7 @@ import { renderDescription, descriptionForWhatsApp } from "../../../../lib/descr
 import { getPublicOrigin } from "../../../../lib/public-url";
 import { db } from "../../../../db";
 import { fixtures, votes } from "../../../../db/schema";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { posthog } from "../../../../lib/posthog-server";
 import {
@@ -62,6 +62,20 @@ const isAdmin = !!access;
 const votedCookie = Astro.cookies.get(`voted_${fixture.id}`)?.value;
 let justVoted = false;
 let error = "";
+
+// Issue a stable voter token up-front so concurrent submits from the same browser
+// (e.g. a double-click) share one token and collapse onto a single vote via the
+// UNIQUE(fixture_id, voter_token) index on `votes`.
+let voterToken = Astro.cookies.get("potm_voter")?.value;
+if (!voterToken) {
+  voterToken = randomUUID();
+  Astro.cookies.set("potm_voter", voterToken, {
+    path: "/",
+    maxAge: 365 * 24 * 60 * 60,
+    httpOnly: true,
+    sameSite: "lax",
+  });
+}
 
 // Read body once; reuse for all POST handling
 const formData =
@@ -138,40 +152,22 @@ if (formData && !error && !isPostponedOrCancelled && votingOpen && !isPast && !v
     } else if (!playerId) {
       error = "Please select a player.";
     } else {
-      let voterToken = Astro.cookies.get("potm_voter")?.value;
-      if (!voterToken) {
-        voterToken = randomUUID();
-        Astro.cookies.set("potm_voter", voterToken, {
-          path: "/",
-          maxAge: 365 * 24 * 60 * 60,
-          httpOnly: true,
-          sameSite: "lax",
-        });
-      }
+      // The UNIQUE(fixture_id, voter_token) index makes this a single-roundtrip
+      // dedupe — concurrent submits from the same browser collapse to one row.
+      const result = db
+        .insert(votes)
+        .values({
+          fixtureId: fixture.id,
+          playerId,
+          voterName,
+          voterToken,
+        })
+        .onConflictDoNothing()
+        .run();
 
-      const existing = db
-        .select()
-        .from(votes)
-        .where(
-          and(
-            eq(votes.fixtureId, fixture.id),
-            eq(votes.voterToken, voterToken),
-          ),
-        )
-        .get();
-
-      if (existing) {
+      if (result.changes === 0) {
         error = "You have already voted for this fixture.";
       } else {
-        db.insert(votes)
-          .values({
-            fixtureId: fixture.id,
-            playerId,
-            voterName,
-            voterToken,
-          })
-          .run();
-
         Astro.cookies.set(`voted_${fixture.id}`, "1", {
           path: "/",
           maxAge: 365 * 24 * 60 * 60,
@@ -560,7 +556,7 @@ const hasAtLeastOneVote = totalVotes > 0;
       </section>
     ) : !isPostponedOrCancelled && votingOpen && fixturePlayers.length > 0 ? (
       <section class="space-y-6">
-        <form method="POST" class="space-y-5">
+        <form id="vote-form" method="POST" class="space-y-5">
           <input type="hidden" name="action" value="vote" />
           <div>
             <label
@@ -600,8 +596,9 @@ const hasAtLeastOneVote = totalVotes > 0;
             </div>
           </div>
           <button
+            id="vote-submit"
             type="submit"
-            class="w-full rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition-colors"
+            class="w-full rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
           >
             Submit vote
           </button>
@@ -622,6 +619,14 @@ const hasAtLeastOneVote = totalVotes > 0;
 </BaseLayout>
 
 <script is:inline>
+  // Disable submit on first click so a double-click can't fire two POSTs.
+  document.getElementById("vote-form")?.addEventListener("submit", () => {
+    const btn = document.getElementById("vote-submit");
+    if (btn && !btn.disabled) {
+      btn.disabled = true;
+      btn.textContent = "Submitting…";
+    }
+  });
   document.getElementById("copy-fixture-url")?.addEventListener("click", () => {
     const input = document.getElementById("fixture-url");
     if (!input) return;
