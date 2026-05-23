@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 // ── App Tables ──────────────────────────────────────────────────────────────
 
@@ -88,20 +88,29 @@ export const fixturePlayers = sqliteTable("fixture_players", {
     .references(() => players.id, { onDelete: "cascade" }),
 });
 
-export const votes = sqliteTable("votes", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  fixtureId: integer("fixture_id")
-    .notNull()
-    .references(() => fixtures.id, { onDelete: "cascade" }),
-  playerId: integer("player_id")
-    .notNull()
-    .references(() => players.id, { onDelete: "cascade" }),
-  voterName: text("voter_name").notNull(),
-  voterToken: text("voter_token").notNull(),
-  createdAt: integer("created_at", { mode: "number" })
-    .notNull()
-    .$defaultFn(() => Date.now()),
-});
+export const votes = sqliteTable(
+  "votes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    fixtureId: integer("fixture_id")
+      .notNull()
+      .references(() => fixtures.id, { onDelete: "cascade" }),
+    playerId: integer("player_id")
+      .notNull()
+      .references(() => players.id, { onDelete: "cascade" }),
+    voterName: text("voter_name").notNull(),
+    voterToken: text("voter_token").notNull(),
+    createdAt: integer("created_at", { mode: "number" })
+      .notNull()
+      .$defaultFn(() => Date.now()),
+  },
+  (table) => [
+    uniqueIndex("votes_fixture_voter_token_unique").on(
+      table.fixtureId,
+      table.voterToken,
+    ),
+  ],
+);
 
 // ── Better Auth tables (managed by Better Auth CLI; included here so Drizzle push does not drop them) ──
 

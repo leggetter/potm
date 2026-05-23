@@ -36,6 +36,13 @@
       "when": 1773879501632,
       "tag": "0004_add_fixture_status",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1779544157803,
+      "tag": "0007_votes_unique_fixture_voter_token",
+      "breakpoints": true
     }
   ]
 }
